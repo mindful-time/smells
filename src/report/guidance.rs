@@ -15,6 +15,19 @@ pub(super) fn research_gated_review(reference_url: &str, review: &str) -> String
     )
 }
 
+const RESEARCH_GATE_END: &str =
+    "If the URL cannot be consulted, report the reference research as incomplete and stop. ";
+
+/// The Finding Log states the research gate once in its header, so each entry keeps only
+/// the review steps specific to its rule.
+pub(super) const FINDING_LOG_RESEARCH_GATE: &str = "Research requirement: before reviewing a finding, proposing or applying remediation, or adding a suppression, perform an external research/tool call to its Reference URL and read the page. If the URL cannot be consulted, report that finding's reference research as incomplete and do not review, remediate, or suppress it.";
+
+pub(super) fn review_steps(review: &str) -> &str {
+    review
+        .split_once(RESEARCH_GATE_END)
+        .map_or(review, |(_, steps)| steps)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Guidance {
@@ -110,6 +123,7 @@ pub(super) fn guidance(registry: &Registry) -> BTreeMap<String, Guidance> {
                 && !entry.why_it_matters.is_empty()
                 && entry.review.starts_with("NON-NEGOTIABLE RESEARCH:")
                 && entry.review.contains("{reference_url}")
+                && entry.review.contains(RESEARCH_GATE_END)
                 && !entry.remediation.is_empty()
         }),
         "every guidance entry must be complete and cite refactoring.guru"
@@ -152,4 +166,16 @@ pub(super) fn guidance(registry: &Registry) -> BTreeMap<String, Guidance> {
         .into_iter()
         .map(|entry| (entry.rule_id.clone(), entry))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESEARCH_GATE_END, review_steps};
+
+    #[test]
+    fn review_steps_drop_only_the_research_gate_prefix() {
+        let review = format!("NON-NEGOTIABLE RESEARCH: read it. {RESEARCH_GATE_END}Then compare.");
+        assert_eq!(review_steps(&review), "Then compare.");
+        assert_eq!(review_steps("Compare callers."), "Compare callers.");
+    }
 }

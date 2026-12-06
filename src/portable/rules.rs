@@ -1,11 +1,12 @@
 use super::extract::{ClassSummary, record_class_metrics};
 use super::{
-    BTreeSet, Facts, FindingRelations, FunctionFact, Input, Policy, Registry, Report,
+    BTreeSet, ClassFact, Facts, FindingRelations, FunctionFact, Input, Policy, Registry, Report,
     exact_jaccard_pairs, json,
 };
 use crate::core::test_suite::{TEST_CODE_ADVISORY, conventional_test_path};
 use crate::patterns::closed_slot_groups;
 use crate::similarity::{DuplicateFamily, duplicate_families};
+use std::collections::BTreeMap;
 
 fn data_class_match(fields: usize, operations: usize, minimum: u64, maximum: u64) -> bool {
     fields as u64 >= minimum && operations as u64 <= maximum
@@ -22,6 +23,15 @@ fn lazy_class_match(
     fields as u64 <= maximum_fields
         && methods as u64 <= maximum_methods
         && lines as u64 <= maximum_lines
+}
+
+/// Python excludes keyword-only parameters with defaults, which callers may omit.
+fn parameter_metric(language: &str) -> &'static str {
+    if language == "python" {
+        "declared parameters excluding keyword-only defaults"
+    } else {
+        "declared parameters"
+    }
 }
 
 fn body_line_total(lines: usize, comments: usize) -> usize {
@@ -41,6 +51,7 @@ fn enough_clump_slots(slots: usize, minimum: usize) -> bool {
 fn class_patterns(facts: &Facts, policy: &Policy, language: &str, report: &mut Report) {
     let data_class = format!("{language}.data_class");
     let lazy_class = format!("{language}.lazy_class");
+    let extended = extended_bases(facts);
     for class in &facts.classes {
         if policy.enabled(&data_class) && !class.enumeration {
             let minimum = policy.parameter(&data_class, "minimum_fields");
@@ -58,31 +69,59 @@ fn class_patterns(facts: &Facts, policy: &Policy, language: &str, report: &mut R
                 json!({"accessor_definition":"strict_source_shape","constructors_excluded":true}),
             );
         }
-        if policy.enabled(&lazy_class) {
-            let fields = policy.parameter(&lazy_class, "maximum_fields");
-            let methods = policy.parameter(&lazy_class, "maximum_functions");
-            let lines = policy.parameter(&lazy_class, "maximum_lines");
-            report.finding(
-                policy,
-                &lazy_class,
-                &class.symbol,
-                &class.location,
-                "fields/methods/code lines",
-                json!({"fields":class.fields,"functions":class.methods,"lines":class.method_lines}),
-                "all <=",
-                json!({"maximum_fields":fields,"maximum_functions":methods,"maximum_lines":lines}),
-                lazy_class_match(
-                    class.fields,
-                    class.methods,
-                    class.method_lines,
-                    fields,
-                    methods,
-                    lines,
-                ),
-                json!({"scope":"source_authored_class_members"}),
-            );
+        if policy.enabled(&lazy_class) && !lazy_class_exempt(class, &extended) {
+            lazy_class_finding(class, policy, &lazy_class, report);
         }
     }
+}
+
+/// Lazy Class describes a class that does too little to earn its place. Classes whose
+/// job is a type identity are not that: exceptions are raised and caught by type,
+/// Protocols declare a structural interface, and a base that at least two classes
+/// extend carries a polymorphic hierarchy.
+fn lazy_class_exempt(class: &ClassFact, extended: &BTreeMap<&str, usize>) -> bool {
+    const IDENTITY_SUFFIXES: &[&str] = &["Error", "Exception", "Warning"];
+    extended.get(class.symbol.as_str()).copied().unwrap_or(0) >= 2
+        || class.bases.iter().any(|base| {
+            base == "Protocol"
+                || IDENTITY_SUFFIXES
+                    .iter()
+                    .any(|suffix| base.ends_with(suffix))
+        })
+}
+
+/// How many classes name each base.
+fn extended_bases(facts: &Facts) -> BTreeMap<&str, usize> {
+    let mut extended = BTreeMap::new();
+    for base in facts.classes.iter().flat_map(|class| &class.bases) {
+        *extended.entry(base.as_str()).or_insert(0) += 1;
+    }
+    extended
+}
+
+fn lazy_class_finding(class: &ClassFact, policy: &Policy, id: &str, report: &mut Report) {
+    let fields = policy.parameter(id, "maximum_fields");
+    let methods = policy.parameter(id, "maximum_functions");
+    let lines = policy.parameter(id, "maximum_lines");
+    report.finding(
+        policy,
+        id,
+        &class.symbol,
+        &class.location,
+        "fields/methods/code lines",
+        json!({"fields":class.fields,"functions":class.methods,"lines":class.method_lines}),
+        "all <=",
+        json!({"maximum_fields":fields,"maximum_functions":methods,"maximum_lines":lines}),
+        lazy_class_match(
+            class.fields,
+            class.methods,
+            class.method_lines,
+            fields,
+            methods,
+            lines,
+        ),
+        json!({"scope":"source_authored_class_members"}),
+    );
 }
 
 fn comments(facts: &Facts, policy: &Policy, language: &str, report: &mut Report) {
@@ -289,7 +328,7 @@ pub(super) fn source_metrics(
             &function.symbol,
             &function.location,
             function.parameters.len() - function.keyword_defaults,
-            "declared parameters excluding keyword-only defaults",
+            parameter_metric(&registry.language),
         );
         report.maximum_with_role(
             &input.policy,
@@ -314,7 +353,7 @@ pub(super) fn source_metrics(
             &ClassSummary {
                 symbol: &class.symbol,
                 location: &class.location,
-                fields: class.fields,
+                fields: (!class.enumeration).then_some(class.fields),
                 methods: class.methods,
                 method_lines: class.method_lines,
             },
@@ -329,10 +368,19 @@ pub(super) fn source_metrics(
 mod tests {
     use super::{
         FunctionFact, body_line_total, comment_share_match, data_class_match, enough_clump_slots,
-        function_order, lazy_class_match, overlapping_functions,
+        function_order, lazy_class_match, overlapping_functions, parameter_metric,
     };
     use crate::patterns::combinations;
     use crate::report::Location;
+
+    #[test]
+    fn only_python_parameter_counts_mention_keyword_only_defaults() {
+        assert_eq!(
+            parameter_metric("python"),
+            "declared parameters excluding keyword-only defaults"
+        );
+        assert_eq!(parameter_metric("typescript"), "declared parameters");
+    }
 
     fn function(symbol: &str, path: &str, line: usize, body_range: (usize, usize)) -> FunctionFact {
         FunctionFact {

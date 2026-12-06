@@ -803,6 +803,8 @@ fn all_active_default_uses_built_in_collectors_without_provider_evidence() {
     );
     assert_eq!(value["errors"], json!([]));
     assert_eq!(value["summary"]["error_smell_patterns"], 0);
+    // Refused Bequest and Parallel Inheritance Hierarchies need inheritance Rust lacks.
+    assert_eq!(value["summary"]["not_applicable_smell_patterns"], 2);
 }
 
 #[test]
@@ -1771,10 +1773,12 @@ fn self_smell_script_keeps_actionable_output_visible() {
         "Remediation:",
         "Reference URL: https://refactoring.guru/smells/",
         "When to ignore [",
-        "Review guidance: NON-NEGOTIABLE RESEARCH:",
+        "Research requirement: before reviewing a finding",
+        "Review guidance: ",
     ] {
         assert!(log.contains(expected), "missing {expected:?}");
     }
+    assert!(!log.contains("NON-NEGOTIABLE RESEARCH:"));
     let saved: Value = serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
     assert!(saved["summary"]["matched_findings"].as_u64().unwrap() > 0);
 }
@@ -2841,8 +2845,12 @@ fn tiny_type_indicator_requires_all_three_limits() {
             expected
         );
     }
-    for enumeration in ["enum A{X}", "enum A{X(i32),Y}"] {
-        let workspace = Workspace::new(enumeration);
+    for exempt in [
+        "enum A{X}",
+        "enum A{X(i32),Y}",
+        "#[cfg(test)] mod tests { struct FixedClock(u64); }",
+    ] {
+        let workspace = Workspace::new(exempt);
         assert!(!matched(&report(&workspace.check()), "rust.lazy_class"));
     }
 }
@@ -3194,8 +3202,7 @@ fn git_reference_ratchet_passes_legacy_blocks_regression_and_records_burndown() 
             .len(),
         64
     );
-    let log_text = fs::read_to_string(&log_path).unwrap();
-    assert!(log_text.contains("base: HEAD | legacy: 1 | delta: +0 | new_ignores: 0"));
+    assert_log_omits_one_legacy_blocker_and_review(&log_path);
 
     // 2. Worsen legacy function from 8 -> 9 parameters -> exceeds Debt Envelope -> exit 1
     fs::write(
@@ -3282,7 +3289,8 @@ fn git_reference_ratchet_passes_legacy_blocks_regression_and_records_burndown() 
     assert_eq!(table_out.status.code(), Some(0));
     let table_stdout = String::from_utf8(table_out.stdout).unwrap();
     assert!(
-        table_stdout.contains("base: HEAD | legacy: 0 | delta: -1 | new_ignores: 0"),
+        table_stdout
+            .contains("base: HEAD | legacy: 0 | legacy_review: 0 | delta: -1 | new_ignores: 0"),
         "{table_stdout}"
     );
 
@@ -3305,8 +3313,72 @@ fn git_reference_ratchet_passes_legacy_blocks_regression_and_records_burndown() 
     assert_eq!(hook_out.status.code(), Some(0));
     let hook_stdout = String::from_utf8(hook_out.stdout).unwrap();
     assert!(
-        hook_stdout.contains("base: HEAD | legacy: 0 | delta: -1 | new_ignores: 0"),
+        hook_stdout
+            .contains("base: HEAD | legacy: 0 | legacy_review: 0 | delta: -1 | new_ignores: 0"),
         "{hook_stdout}"
+    );
+}
+
+#[test]
+fn base_finding_log_lists_new_review_findings_and_omits_legacy_ones() {
+    let signature = "(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32) -> i32 { a + b + c + d + e + f + g + h }";
+    let workspace = Workspace::new(&format!("pub fn legacy{signature}\n"));
+    init_git_repo(&workspace.path);
+    git_stage_and_commit(&workspace.path, "initial legacy debt");
+    workspace.source(
+        "src/lib.rs",
+        &format!("pub fn legacy{signature}\npub fn fresh{signature}\n"),
+    );
+    let staged = Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(&workspace.path)
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "git add failed: {staged:?}");
+    let log_path = workspace.path.join("findings.log");
+    let out = Command::new(env!("CARGO_BIN_EXE_smells"))
+        .args([
+            "check",
+            "--staged",
+            "--base",
+            "HEAD",
+            "--policy",
+            "quality-policy.json",
+            "--format",
+            "table",
+            "--log",
+            log_path.to_str().unwrap(),
+        ])
+        .current_dir(&workspace.path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let log_text = fs::read_to_string(&log_path).unwrap();
+    assert!(
+        log_text.contains("legacy: 1 | legacy_review: 1 |"),
+        "{log_text}"
+    );
+    assert!(
+        log_text.contains("| review | rust.primitive_slots | src/lib.rs:2:8 |"),
+        "{log_text}"
+    );
+    assert!(
+        !log_text.contains("| review | rust.primitive_slots | src/lib.rs:1:8 |"),
+        "{log_text}"
+    );
+}
+
+fn assert_log_omits_one_legacy_blocker_and_review(log_path: &std::path::Path) {
+    let log_text = fs::read_to_string(log_path).unwrap();
+    assert!(
+        log_text.contains("base: HEAD | legacy: 1 | legacy_review: 1 | delta: +0 | new_ignores: 0"),
+        "{log_text}"
+    );
+    assert!(
+        log_text.contains(
+            "Omitted 1 legacy blocking and 1 legacy review finding(s) already present at HEAD"
+        ),
+        "{log_text}"
     );
 }
 
@@ -3859,6 +3931,8 @@ fn doctor_reports_governance_gaps_as_warnings_on_a_complete_repository() {
     workspace.source("CLAUDE.md", "@AGENTS.md\n");
     workspace.source(".github/CODEOWNERS", "*quality-policy.json @quality\n");
     workspace.source("lcov.info", "SF:src/lib.rs\nDA:1,1\nend_of_record\n");
+    workspace.source(".gitignore", "smells-findings.log\nsmells-report.json\n");
+    workspace.source(".pre-commit-config.yaml", "entry: smells check --staged\n");
     let (code, data) = doctor(&workspace, &["--path", "."]);
     assert_eq!(code, Some(0));
     for check in data["checks"].as_array().unwrap() {
