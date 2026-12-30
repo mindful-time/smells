@@ -4,6 +4,22 @@ All notable changes to Smells are recorded here. Release tags use `vMAJOR.MINOR.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-30
+
+- Fixed `--base` Debt Envelope ratchet attribution (`src/core/ratchet.rs`):
+  surviving blocking findings now match their own reference entry by
+  `(rule_id, path, symbol)` before any remaining unmatched/new findings are
+  compared against truly vacated reference slots. Previously, when a legacy
+  symbol worsened, its unconsumed reference slot cascaded down the sorted
+  burden pool and hid newly added or worsened smaller findings as
+  `legacy_within_envelope` until the top regression was fixed. Pure renames
+  and refactors that vacate a reference slot remain supported.
+- Calibrated `typescript.navigation_chains` (`src/collectors/source.rs` and
+  `docs/typescript-rule-contracts.md`): added `clone` and `flatten` to
+  TypeScript's transparent conversion adapters for parity with Rust, stopping
+  false hops on patterns like `request.nextUrl.clone().pathname` and
+  `parsed.error.flatten().fieldErrors`.
+
 ## 0.7.0 - 2026-12-25
 
 - CLI UI & DevX polish across all commands:

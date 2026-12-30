@@ -18,12 +18,12 @@
 Pick one channel—every one ships the same native binary:
 
 ```sh
-uv tool install smells==0.7.0                                    # Python
-npm install --save-dev --save-exact @mindful-time/smells@0.7.0   # Node
-cargo install --locked --version 0.7.0 smells                    # Rust
+uv tool install smells==0.7.1                                    # Python
+npm install --save-dev --save-exact @mindful-time/smells@0.7.1   # Node
+cargo install --locked --version 0.7.1 smells                    # Rust
 ```
 
-Standalone binaries for macOS, Linux, and Windows are on the [v0.7.0 release page](https://github.com/mindful-time/smells/releases/tag/v0.7.0).
+Standalone binaries for macOS, Linux, and Windows are on the [v0.7.1 release page](https://github.com/mindful-time/smells/releases/tag/v0.7.1).
 
 ## 2. Try it in 10 seconds (zero config)
 
@@ -121,7 +121,7 @@ repos:
       - id: smells
         name: smells
         language: system
-        entry: uvx --from smells==0.7.0 smells check --staged --base HEAD
+        entry: uvx --from smells==0.7.1 smells check --staged --base HEAD
         pass_filenames: false
 ```
 

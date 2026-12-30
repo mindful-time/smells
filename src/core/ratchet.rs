@@ -66,10 +66,12 @@ struct EnvelopeScope {
     implementations: Vec<String>,
 }
 
-type ReferenceEnvelope = BTreeMap<EnvelopeScope, Vec<f64>>;
-type CandidateGroups = BTreeMap<EnvelopeScope, Vec<(usize, f64)>>;
-/// Rule, path and symbol of a reference blocker, used only to decide which of
-/// several equal-burden candidates the envelope covers.
+type ReferenceByKey = BTreeMap<FindingKey, Vec<f64>>;
+type ReferenceGroups = BTreeMap<EnvelopeScope, ReferenceByKey>;
+type CandidateByKey = BTreeMap<FindingKey, Vec<(usize, f64)>>;
+type CandidateGroups = BTreeMap<EnvelopeScope, CandidateByKey>;
+/// Rule, path and symbol of a finding, used to match each surviving finding
+/// against its own reference allowance before applying vacated-slot fallback.
 pub(crate) type FindingKey = (String, String, String);
 
 fn finding_key(finding: &Finding) -> FindingKey {
@@ -225,11 +227,9 @@ fn parameter_weakened(name: &str, reference: u64, candidate: u64) -> bool {
     (name.starts_with("maximum") || name.starts_with("minimum")) && candidate > reference
 }
 
-fn reference_envelope(
-    reference_report: Option<&Report>,
-) -> (ReferenceEnvelope, BTreeSet<FindingKey>, usize, usize) {
+fn reference_blocker_groups(reference_report: Option<&Report>) -> (ReferenceGroups, usize, usize) {
     let Some(report) = reference_report else {
-        return (BTreeMap::new(), BTreeSet::new(), 0, 0);
+        return (BTreeMap::new(), 0, 0);
     };
     let scopes = &report.implementation_scopes;
     let findings = &report.evidence.findings;
@@ -237,47 +237,10 @@ fn reference_envelope(
         .iter()
         .filter(|finding| finding.status == "ignored_match")
         .count();
-    let mut envelope: BTreeMap<EnvelopeScope, Vec<f64>> = BTreeMap::new();
-    let mut known = BTreeSet::new();
+    let mut groups: ReferenceGroups = BTreeMap::new();
+    let mut blockers = 0usize;
     for finding in findings.iter().filter(|finding| finding.blocking) {
-        known.insert(finding_key(finding));
-        let scope = EnvelopeScope {
-            rule_id: finding.rule_id.clone(),
-            implementations: finding_implementation_scope(finding, scopes),
-        };
-        envelope
-            .entry(scope)
-            .or_default()
-            .push(finding_burden(finding));
-    }
-    let blockers: usize = envelope.values().map(Vec::len).sum();
-    for burdens in envelope.values_mut() {
-        burdens.sort_by(|left, right| right.total_cmp(left));
-    }
-    (envelope, known, blockers, suppressions)
-}
-
-/// Group candidate blockers by envelope scope in descending burden order.
-///
-/// Among equal burdens, findings already present in the reference sort first, so
-/// the two-pointer match covers them and reports the newly added instance as the
-/// regression. The tie-break never changes how many findings regress.
-fn candidate_blocker_groups(
-    candidate_report: &Report,
-    known: &BTreeSet<FindingKey>,
-) -> (CandidateGroups, usize, usize) {
-    let scopes = &candidate_report.implementation_scopes;
-    let findings = &candidate_report.evidence.findings;
-    let suppressions = findings
-        .iter()
-        .filter(|finding| finding.status == "ignored_match")
-        .count();
-    let mut groups: BTreeMap<EnvelopeScope, Vec<(usize, f64)>> = BTreeMap::new();
-    let is_new = |index: usize| !known.contains(&finding_key(&findings[index]));
-    for (index, finding) in findings.iter().enumerate() {
-        if !finding.blocking {
-            continue;
-        }
+        blockers += 1;
         let scope = EnvelopeScope {
             rule_id: finding.rule_id.clone(),
             implementations: finding_implementation_scope(finding, scopes),
@@ -285,18 +248,127 @@ fn candidate_blocker_groups(
         groups
             .entry(scope)
             .or_default()
-            .push((index, finding_burden(finding)));
+            .entry(finding_key(finding))
+            .or_default()
+            .push(finding_burden(finding));
     }
-    let blockers: usize = groups.values().map(Vec::len).sum();
-    for entries in groups.values_mut() {
-        entries.sort_by(|(left_idx, left_burden), (right_idx, right_burden)| {
-            right_burden
-                .total_cmp(left_burden)
-                .then_with(|| is_new(*left_idx).cmp(&is_new(*right_idx)))
-                .then_with(|| left_idx.cmp(right_idx))
-        });
+    for by_key in groups.values_mut() {
+        for burdens in by_key.values_mut() {
+            burdens.sort_by(f64::total_cmp);
+        }
     }
     (groups, blockers, suppressions)
+}
+
+/// Group candidate blockers by envelope scope and finding key, descending by burden.
+fn candidate_blocker_groups(candidate_report: &Report) -> (CandidateGroups, usize, usize) {
+    let scopes = &candidate_report.implementation_scopes;
+    let findings = &candidate_report.evidence.findings;
+    let suppressions = findings
+        .iter()
+        .filter(|finding| finding.status == "ignored_match")
+        .count();
+    let mut groups: CandidateGroups = BTreeMap::new();
+    let mut blockers = 0usize;
+    for (index, finding) in findings.iter().enumerate() {
+        if !finding.blocking {
+            continue;
+        }
+        blockers += 1;
+        let scope = EnvelopeScope {
+            rule_id: finding.rule_id.clone(),
+            implementations: finding_implementation_scope(finding, scopes),
+        };
+        groups
+            .entry(scope)
+            .or_default()
+            .entry(finding_key(finding))
+            .or_default()
+            .push((index, finding_burden(finding)));
+    }
+    for by_key in groups.values_mut() {
+        for entries in by_key.values_mut() {
+            entries.sort_by(|(left_idx, left_burden), (right_idx, right_burden)| {
+                right_burden
+                    .total_cmp(left_burden)
+                    .then_with(|| left_idx.cmp(right_idx))
+            });
+        }
+    }
+    (groups, blockers, suppressions)
+}
+
+#[derive(Default)]
+struct KeyMatch {
+    regressed: Vec<usize>,
+    vacated: Vec<f64>,
+    unmatched: Vec<(usize, f64)>,
+}
+
+/// Match candidates of one `(rule, path, symbol)` against their own reference
+/// burdens first so a worsened symbol consumes its own allowance instead of
+/// leaking a higher slot to unrelated or newly added findings.
+fn match_same_key(refs: &[f64], cands: &[(usize, f64)]) -> KeyMatch {
+    let mut available = refs.to_vec();
+    let mut overflow = Vec::new();
+    for &(index, burden) in cands {
+        if let Some(pos) = available.iter().position(|&allowed| allowed >= burden) {
+            available.remove(pos);
+        } else {
+            overflow.push((index, burden));
+        }
+    }
+    let paired = overflow.len().min(available.len());
+    let regressed = overflow[..paired].iter().map(|&(index, _)| index).collect();
+    let unmatched = overflow[paired..].to_vec();
+    let vacated = available[..available.len() - paired].to_vec();
+    KeyMatch {
+        regressed,
+        vacated,
+        unmatched,
+    }
+}
+
+fn scope_regressed_indices(
+    ref_by_key: Option<&ReferenceByKey>,
+    cand_by_key: &CandidateByKey,
+) -> Vec<usize> {
+    let mut regressed = Vec::new();
+    let mut vacated = Vec::new();
+    let mut unmatched = Vec::new();
+    for (key, cands) in cand_by_key {
+        let refs = ref_by_key
+            .and_then(|map| map.get(key))
+            .map_or(&[][..], Vec::as_slice);
+        let matched = match_same_key(refs, cands);
+        regressed.extend(matched.regressed);
+        vacated.extend(matched.vacated);
+        unmatched.extend(matched.unmatched);
+    }
+    collect_disappeared_reference_slots(ref_by_key, cand_by_key, &mut vacated);
+    vacated.sort_by(|left, right| right.total_cmp(left));
+    unmatched.sort_by(|(left_idx, left_burden), (right_idx, right_burden)| {
+        right_burden
+            .total_cmp(left_burden)
+            .then_with(|| left_idx.cmp(right_idx))
+    });
+    regressed.extend(envelope_regressed_indices(&vacated, &unmatched));
+    regressed
+}
+
+fn collect_disappeared_reference_slots(
+    ref_by_key: Option<&ReferenceByKey>,
+    cand_by_key: &CandidateByKey,
+    vacated: &mut Vec<f64>,
+) {
+    let Some(ref_map) = ref_by_key else {
+        return;
+    };
+    for (key, refs) in ref_map {
+        if !cand_by_key.contains_key(key) {
+            vacated.extend_from_slice(refs);
+        }
+    }
 }
 
 /// Compare candidate against reference Debt Envelope and enforce default-on
@@ -315,15 +387,14 @@ pub(crate) fn apply_ratchet(
         ));
     }
 
-    let (envelope, known, reference_blockers, reference_suppressions) =
-        reference_envelope(reference_report);
+    let (reference_groups, reference_blockers, reference_suppressions) =
+        reference_blocker_groups(reference_report);
     let (candidate_groups, candidate_blockers, candidate_suppressions) =
-        candidate_blocker_groups(candidate_report, &known);
+        candidate_blocker_groups(candidate_report);
 
     let mut regressed = BTreeSet::new();
     for (scope, candidates) in &candidate_groups {
-        let allowed = envelope.get(scope).map_or(&[][..], Vec::as_slice);
-        for index in envelope_regressed_indices(allowed, candidates) {
+        for index in scope_regressed_indices(reference_groups.get(scope), candidates) {
             regressed.insert(index);
         }
     }
@@ -402,6 +473,53 @@ mod tests {
             vec![1]
         );
         assert_eq!(envelope_regressed_indices(&[], &[(0, 101.0)]), vec![0]);
+    }
+
+    #[test]
+    fn identity_first_matching_blocks_both_worsened_and_newly_added_findings() {
+        let old_key = (
+            "typescript.function_lines".into(),
+            "src/existing.ts".into(),
+            "existing".into(),
+        );
+        let new_key = (
+            "typescript.function_lines".into(),
+            "src/added.ts".into(),
+            "added".into(),
+        );
+        let refs = BTreeMap::from([(old_key.clone(), vec![277.0])]);
+        let cands = BTreeMap::from([(old_key, vec![(0, 278.0)]), (new_key, vec![(1, 137.0)])]);
+        let mut regressed = scope_regressed_indices(Some(&refs), &cands);
+        regressed.sort_unstable();
+        assert_eq!(regressed, vec![0, 1]);
+    }
+
+    #[test]
+    fn identity_first_matching_preserves_rename_allowance_and_same_key_multisets() {
+        let renamed_old = (
+            "rust.function_lines".into(),
+            "src/old.rs".into(),
+            "legacy".into(),
+        );
+        let renamed_new = (
+            "rust.function_lines".into(),
+            "src/new.rs".into(),
+            "renamed".into(),
+        );
+        let anon_key = (
+            "typescript.function_lines".into(),
+            "src/a.ts".into(),
+            "<anonymous>".into(),
+        );
+        let refs = BTreeMap::from([
+            (renamed_old, vec![150.0]),
+            (anon_key.clone(), vec![105.0, 140.0]),
+        ]);
+        let cands = BTreeMap::from([
+            (renamed_new, vec![(0, 150.0)]),
+            (anon_key, vec![(1, 145.0), (2, 105.0)]),
+        ]);
+        assert_eq!(scope_regressed_indices(Some(&refs), &cands), vec![1]);
     }
 
     #[test]
