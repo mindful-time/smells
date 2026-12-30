@@ -13,6 +13,8 @@ registry_dispatcher="$repository_root/scripts/dispatch-registry-publications.sh"
 registry_release_verifier="$repository_root/scripts/verify-registry-release.sh"
 release_version=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\([^"]*\)"/\1/p' \
     "$repository_root/Cargo.toml")
+release_pypi_version=$(printf '%s\n' "$release_version" \
+    | sed -E 's/-alpha\./a/; s/-beta\./b/; s/-rc\./rc/')
 release_tag="v$release_version"
 release_note="$repository_root/docs/releases/$release_tag.md"
 release_template="$repository_root/docs/releases/TEMPLATE.md"
@@ -42,7 +44,7 @@ for heading in \
     grep -F "$heading" "$release_template" >/dev/null
 done
 "$repository_root/scripts/verify-release-notes.sh" "$release_tag" >/dev/null
-grep -F "smells==$release_version" "$release_note" >/dev/null
+grep -F "smells==$release_pypi_version" "$release_note" >/dev/null
 grep -F "@mindful-time/smells@$release_version" "$release_note" >/dev/null
 grep -F -- "--version $release_version smells" "$release_note" >/dev/null
 grep -F 'actions: write' "$workflow" >/dev/null

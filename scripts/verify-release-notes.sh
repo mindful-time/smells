@@ -6,12 +6,14 @@ repository_root=$(CDPATH= cd -- "$script_directory/.." && pwd)
 
 tag=${1:-}
 if ! printf '%s\n' "$tag" \
-    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-    printf 'release tag must be exactly vMAJOR.MINOR.PATCH\n' >&2
+    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$'; then
+    printf 'release tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-(alpha|beta|rc).N\n' >&2
     exit 2
 fi
 
 version=${tag#v}
+pypi_version=$(printf '%s\n' "$version" \
+    | sed -E 's/-alpha\./a/; s/-beta\./b/; s/-rc\./rc/')
 release_note="$repository_root/docs/releases/$tag.md"
 if [ ! -f "$release_note" ]; then
     printf 'release note does not exist: docs/releases/%s.md\n' "$tag" >&2
@@ -61,7 +63,7 @@ if grep -Eq 'TODO|TBD|CHANGEME|\{\{' "$release_note"; then
     exit 2
 fi
 
-grep -F "smells==$version" "$release_note" >/dev/null
+grep -F "smells==$pypi_version" "$release_note" >/dev/null
 grep -F "@mindful-time/smells@$version" "$release_note" >/dev/null
 grep -F -- "--version $version smells" "$release_note" >/dev/null
 grep -F "examples/" "$release_note" >/dev/null

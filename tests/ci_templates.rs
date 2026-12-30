@@ -4,8 +4,18 @@ const GITHUB: &str = include_str!("../examples/ci/github-actions-smells.yml");
 const AZURE: &str = include_str!("../examples/ci/azure-pipelines-smells.yml");
 const CODEOWNERS: &str = include_str!("../examples/ci/CODEOWNERS");
 
+fn pypi_version(semver: &str) -> String {
+    semver
+        .replace("-alpha.", "a")
+        .replace("-beta.", "b")
+        .replace("-rc.", "rc")
+}
+
 fn pinned_install() -> String {
-    format!("pip install smells=={}", env!("CARGO_PKG_VERSION"))
+    format!(
+        "pip install smells=={}",
+        pypi_version(env!("CARGO_PKG_VERSION"))
+    )
 }
 
 fn assert_fail_closed_gate(template: &str, name: &str) {

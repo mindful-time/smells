@@ -76,13 +76,13 @@ jobs:
 
       - name: Verify the package from PyPI
         env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          PYPI_VERSION: ${{ steps.release.outputs.pypi_version }}
         run: |
-          python scripts/verify-pypi-release.py "$RELEASE_VERSION" pypi-dist
+          python scripts/verify-pypi-release.py "$PYPI_VERSION" pypi-dist
           python -m venv target/pypi-smoke
           for attempt in 1 2 3 4 5; do
             if target/pypi-smoke/bin/python -m pip install \
-                --no-cache-dir --only-binary=:all: "smells==$RELEASE_VERSION"; then
+                --no-cache-dir --only-binary=:all: "smells==$PYPI_VERSION"; then
               target/pypi-smoke/bin/smells --version
               exit 0
             fi

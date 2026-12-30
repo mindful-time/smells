@@ -50,7 +50,10 @@ function npmInvocation() {
   return { command: process.execPath, prefix: [npmCli] };
 }
 
-if (!kind || !binary || !output || !/^\d+\.\d+\.\d+$/.test(version ?? "")) {
+const VERSION_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.[1-9]\d*)?$/;
+
+if (!kind || !binary || !output || !VERSION_RE.test(version ?? "")) {
   console.error("usage: build-package.mjs TARGET|root BINARY|- OUTPUT VERSION");
   process.exit(2);
 }

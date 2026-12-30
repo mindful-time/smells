@@ -131,6 +131,8 @@ fn navigation_adapters(language: &str) -> &'static [&'static str] {
             "length",
             "slice",
             "flat",
+            "flatten",
+            "clone",
             "reverse",
             "toJSON",
         ],
@@ -1045,6 +1047,27 @@ mod tests {
             2
         );
         assert_eq!(navigation_run("Self.a.b.c.d", &[], false), 3);
+    }
+
+    #[test]
+    fn typescript_navigation_chains_treat_clone_and_flatten_as_transparent() {
+        let source = concat!(
+            "function handle(request: NextRequest, parsed: Result) {\n",
+            "  const url = request.nextUrl.clone();\n",
+            "  url.pathname = \"/\";\n",
+            "  url.searchParams.set(\"redirect\", \"/\");\n",
+            "  return parsed.error.flatten().fieldErrors;\n",
+            "}\n",
+        );
+        let measured = navigation_lines("typescript", "sample.ts", source);
+        assert_eq!(
+            measured
+                .into_iter()
+                .map(|(line, _, transitions, _)| (line, transitions))
+                .collect::<Vec<_>>(),
+            [(3, 2), (4, 2), (5, 2)],
+            "clone() and flatten() do not add navigation hops in TypeScript"
+        );
     }
 
     #[test]

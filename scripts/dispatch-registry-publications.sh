@@ -2,13 +2,13 @@
 set -eu
 
 if [ "$#" -ne 1 ]; then
-    printf 'usage: dispatch-registry-publications.sh vMAJOR.MINOR.PATCH\n' >&2
+    printf 'usage: dispatch-registry-publications.sh vMAJOR.MINOR.PATCH[-(alpha|beta|rc).N]\n' >&2
     exit 2
 fi
 
 release_tag=$1
 printf '%s\n' "$release_tag" \
-    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$'
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"

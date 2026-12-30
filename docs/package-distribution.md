@@ -14,6 +14,12 @@ All registry payloads come from the checksummed, immutable
 | GitHub Packages | `@mindful-time/smells` | configure the `@mindful-time` scope for `npm.pkg.github.com`, then install the same exact version | authenticated npm mirror linked to this repository |
 | crates.io | `smells` | `cargo install --locked --version 0.7.0 smells` | builds from source with Rust 1.88 |
 
+Prereleases (`vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`) publish to the same channels
+without affecting default stable installs: GitHub marks them `--prerelease`, PyPI
+uses PEP 440 versions (`aN`, `bN`, `rcN`), npm and GitHub Packages publish under
+the matching `alpha`, `beta`, or `rc` dist-tag instead of `latest`, and crates.io
+publishes the SemVer prerelease version.
+
 The PyPI design follows uv's binary-wheel model: Python packaging transports the
 compiled executable, while `uv tool install` creates an isolated tool environment.
 See [uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/) and
