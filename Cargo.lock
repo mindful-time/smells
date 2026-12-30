@@ -829,7 +829,7 @@ checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
 name = "smells"
-version = "0.7.1"
+version = "0.7.1-alpha.1"
 dependencies = [
  "jsonschema",
  "libc",

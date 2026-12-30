@@ -21,7 +21,7 @@
       "const": "python-v1"
     },
     "scanner_version": {
-      "const": "0.7.1"
+      "const": "0.7.1-alpha.1"
     },
     "scope": {
       "const": "authored_source"

@@ -45,10 +45,11 @@ case "$1 $2" in
         jq -n \
             --arg commit "$RELEASE_COMMIT" \
             --arg tag "$RELEASE_TAG" \
+            --argjson prerelease "${RELEASE_IS_PRERELEASE:-false}" \
             '{
                 isDraft: false,
                 isImmutable: true,
-                isPrerelease: false,
+                isPrerelease: $prerelease,
                 tagName: $tag,
                 targetCommitish: $commit
             }'
@@ -57,6 +58,7 @@ case "$1 $2" in
         jq -n \
             --argjson id "$SOURCE_RUN_ID" \
             --arg commit "$RELEASE_COMMIT" \
+            --arg head_branch "${SOURCE_HEAD_BRANCH:-main}" \
             --arg owner "$GITHUB_REPOSITORY_OWNER" \
             --arg path "${SOURCE_WORKFLOW_PATH:-.github/workflows/release.yml}" \
             --arg repository "$GITHUB_REPOSITORY" \
@@ -67,7 +69,7 @@ case "$1 $2" in
                 path: $path,
                 event: "workflow_dispatch",
                 status: $status,
-                head_branch: "main",
+                head_branch: $head_branch,
                 head_sha: $commit,
                 head_repository: {full_name: $repository},
                 actor: {login: $owner},
@@ -192,6 +194,87 @@ if (
         ./scripts/verify-registry-release.sh v0.5.0 9001 >/dev/null 2>&1
 ); then
     printf 'registry verifier accepted the wrong source workflow\n' >&2
+    exit 1
+fi
+
+# Verify prerelease metadata and PEP 440 mapping on main.
+(
+    cd "$fixture_repository"
+    cat > Cargo.toml <<'EOF'
+[package]
+name = "smells-fixture"
+version = "0.5.1-alpha.1"
+EOF
+    git add Cargo.toml
+    git commit -qm prerelease
+    git tag v0.5.1-alpha.1
+)
+prerelease_commit=$(git -C "$fixture_repository" rev-parse HEAD)
+prerelease_out=$(
+    cd "$fixture_repository"
+    GITHUB_REF=refs/heads/main \
+    GITHUB_REPOSITORY=mindful-time/smells \
+    GITHUB_REPOSITORY_OWNER=mindful-time \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_ACTOR=mindful-time \
+    GITHUB_TRIGGERING_ACTOR=mindful-time \
+    RELEASE_COMMIT="$prerelease_commit" \
+    RELEASE_TAG=v0.5.1-alpha.1 \
+    RELEASE_IS_PRERELEASE=true \
+    PATH="$fake_bin:$PATH" \
+        ./scripts/verify-registry-release.sh v0.5.1-alpha.1
+)
+printf '%s\n' "$prerelease_out" | grep -Fx 'pypi_version=0.5.1a1' >/dev/null
+printf '%s\n' "$prerelease_out" | grep -Fx 'is_prerelease=true' >/dev/null
+
+# Verify a tag-rooted stable patch hotfix branch release/v0.5.1 is accepted
+# while prereleases on hotfix branches are rejected.
+(
+    cd "$fixture_repository"
+    git checkout -qb release/v0.5.1 v0.5.0
+    cat > Cargo.toml <<'EOF'
+[package]
+name = "smells-fixture"
+version = "0.5.1"
+EOF
+    git add Cargo.toml
+    git commit -qm hotfix
+    git tag v0.5.1
+    git checkout -q -
+)
+hotfix_commit=$(git -C "$fixture_repository" rev-parse release/v0.5.1)
+(
+    cd "$fixture_repository"
+    GITHUB_REF=refs/heads/main \
+    GITHUB_REPOSITORY=mindful-time/smells \
+    GITHUB_REPOSITORY_OWNER=mindful-time \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_ACTOR='github-actions[bot]' \
+    GITHUB_TRIGGERING_ACTOR='github-actions[bot]' \
+    SOURCE_RUN_ID=9002 \
+    SOURCE_HEAD_BRANCH=release/v0.5.1 \
+    RELEASE_COMMIT="$hotfix_commit" \
+    RELEASE_TAG=v0.5.1 \
+    RELEASE_IS_PRERELEASE=false \
+    PATH="$fake_bin:$PATH" \
+        ./scripts/verify-registry-release.sh v0.5.1 9002 >/dev/null
+)
+
+if (
+    cd "$fixture_repository"
+    GITHUB_REF=refs/heads/release/v0.5.1-alpha.1 \
+    GITHUB_REPOSITORY=mindful-time/smells \
+    GITHUB_REPOSITORY_OWNER=mindful-time \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_ACTOR=mindful-time \
+    GITHUB_TRIGGERING_ACTOR=mindful-time \
+    RELEASE_COMMIT="$prerelease_commit" \
+    RELEASE_TAG=v0.5.1-alpha.1 \
+    RELEASE_IS_PRERELEASE=true \
+    PATH="$fake_bin:$PATH" \
+        ./scripts/verify-registry-release.sh v0.5.1-alpha.1 >/dev/null 2>&1
+); then
+    printf 'registry verifier accepted a prerelease on a hotfix branch\n' >&2
     exit 1
 fi
 

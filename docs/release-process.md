@@ -56,11 +56,17 @@ drift independently. The PR must pass the required `CI / required` check.
 After the version PR is merged into `main`:
 
 1. The repository owner, `mindful-time`, opens **Actions → Release → Run workflow**.
-2. Select `main` and enter the exact stable tag, such as `v0.7.1`.
+2. Select `main` (or a temporary `release/vMAJOR.MINOR.PATCH` hotfix branch for an
+   urgent stable patch) and enter the exact tag, such as `v0.7.0` (stable) or
+   `v0.7.1-alpha.1` (prerelease).
 3. The workflow rejects every other dispatch or rerun actor, input other than
-   `vMAJOR.MINOR.PATCH`, a tag that already exists, a non-`main` dispatch, or a
-   version that differs from `Cargo.toml`. The actor check runs during validation
-   and again immediately before publication so a partial job rerun cannot bypass it.
+   `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, a tag that
+   already exists, an unauthorized branch, or a version that differs from
+   `Cargo.toml`. Prereleases are only allowed from `main` and publish with GitHub
+   `--prerelease`, PyPI PEP 440 (`aN`/`bN`/`rcN`), npm `--tag alpha|beta|rc`, and
+   crates.io SemVer prerelease isolation so stable installs are unaffected. The
+   actor check runs during validation and again immediately before publication so
+   a partial job rerun cannot bypass it.
 4. The complete local quality gate runs again before any platform build.
 5. All five archives and wheels are built and executed on matching architectures.
    The publication job flattens the nested workflow artifacts into a clean staging
@@ -126,8 +132,8 @@ Download the archive, its matching `.sha256`, and verify it before extraction:
 
 ```sh
 sha256sum --check smells-x86_64-unknown-linux-gnu.tar.gz.sha256
-gh release verify v0.7.1 --repo mindful-time/smells
-gh release verify-asset v0.7.1 \
+gh release verify v0.7.0 --repo mindful-time/smells
+gh release verify-asset v0.7.0 \
   smells-x86_64-unknown-linux-gnu.tar.gz \
   --repo mindful-time/smells
 ```

@@ -6,8 +6,8 @@ repository_root=$(CDPATH= cd -- "$script_directory/.." && pwd)
 
 tag=${1:-}
 if ! printf '%s\n' "$tag" \
-    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-    printf 'release tag must be exactly vMAJOR.MINOR.PATCH\n' >&2
+    | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$'; then
+    printf 'release tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-(alpha|beta|rc).N\n' >&2
     exit 2
 fi
 

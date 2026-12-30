@@ -85,4 +85,45 @@ sed -i.bak 's/smells==9.8.7/smells==9.8.6/' \
     "$fixture/docs/releases/v9.8.7.md"
 expect_failure v9.8.7
 
+cat >"$fixture/docs/releases/v9.8.7-alpha.1.md" <<'EOF'
+# Smells v9.8.7-alpha.1
+
+## Why this release
+
+Explain the prerelease.
+
+## What was added
+
+- Add prerelease support.
+
+## What was fixed
+
+- Fix one behavior.
+
+## What was removed
+
+- Nothing was removed.
+
+## Before upgrading
+
+Prerelease only.
+
+## How to use it
+
+```sh
+uv tool install smells==9.8.7a1
+npm install @mindful-time/smells@9.8.7-alpha.1
+cargo install --version 9.8.7-alpha.1 smells
+curl https://example.invalid/v9.8.7-alpha.1/examples/quality-policy.json
+smells check --path . --policy quality-policy.json
+```
+
+## Verification
+
+- Record the prerelease evidence.
+EOF
+"$fixture/scripts/verify-release-notes.sh" v9.8.7-alpha.1 >/dev/null
+
+expect_failure v9.8.7-preview.1
+
 printf 'release note validation tests passed\n'

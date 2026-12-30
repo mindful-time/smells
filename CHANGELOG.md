@@ -4,8 +4,18 @@ All notable changes to Smells are recorded here. Release tags use `vMAJOR.MINOR.
 
 ## Unreleased
 
-## 0.7.1 - 2026-12-30
+## 0.7.1-alpha.1 - 2026-12-30
 
+- Added single-trunk prerelease (`alpha`, `beta`, `rc`) and tag-rooted patch
+  hotfix release pipeline support (`DECISIONS.md` #25, `docs/release-process.md`):
+  - Release tags now accept `vMAJOR.MINOR.PATCH` and
+    `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, with isolated prerelease publishing
+    across GitHub Releases (`--prerelease`), PyPI (PEP 440 `aN`/`bN`/`rcN`),
+    npm and GitHub Packages (`--tag alpha|beta|rc` without moving `latest`),
+    and crates.io (SemVer prerelease).
+  - Release workflows and registry verification now also support temporary
+    tag-rooted `release/vMAJOR.MINOR.PATCH` branches for urgent stable patch
+    hotfixes when `main` carries next-minor prerelease changes.
 - Fixed `--base` Debt Envelope ratchet attribution (`src/core/ratchet.rs`):
   surviving blocking findings now match their own reference entry by
   `(rule_id, path, symbol)` before any remaining unmatched/new findings are

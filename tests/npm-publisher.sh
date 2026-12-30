@@ -128,10 +128,17 @@ if [ "$(awk -v prefix="$packages/" \
     printf 'npm publisher did not resolve every local tarball to an absolute path\n' >&2
     exit 1
 fi
+expected_dist_tag=$(printf '%s\n' "$version" \
+    | sed -nE 's/^[^-]+-(alpha|beta|rc)\.[1-9][0-9]*$/\1/p')
+if [ -n "$expected_dist_tag" ]; then
+    expected_publish_suffix="--registry https://registry.npmjs.org --tag $expected_dist_tag --access public --provenance$"
+else
+    expected_publish_suffix="--registry https://registry.npmjs.org --access public --provenance$"
+fi
 if grep '^publish ' "$publish_log" \
-    | grep -v -- '--registry https://registry.npmjs.org --access public --provenance$' \
+    | grep -v -- "$expected_publish_suffix" \
     >/dev/null; then
-    printf 'npm publish omitted required public/provenance options\n' >&2
+    printf 'npm publish omitted required dist-tag/public/provenance options\n' >&2
     exit 1
 fi
 

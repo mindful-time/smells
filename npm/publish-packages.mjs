@@ -12,9 +12,13 @@ const registries = new Set([
   "https://registry.npmjs.org",
   "https://npm.pkg.github.com",
 ]);
+const VERSION_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.[1-9]\d*)?$/;
+const versionMatch = VERSION_RE.exec(version ?? "");
+const distTag = versionMatch?.[4] ?? null;
 if (
   !directory ||
-  !/^\d+\.\d+\.\d+$/.test(version ?? "") ||
+  !versionMatch ||
   !registries.has(registry) ||
   ![undefined, "--provenance"].includes(publicationMode) ||
   extraArguments.length > 0
@@ -110,6 +114,9 @@ function publishIfMissing([name, filename]) {
     "--registry",
     registry,
   ];
+  if (distTag !== null) {
+    publishArguments.push("--tag", distTag);
+  }
   if (registry === "https://registry.npmjs.org") {
     publishArguments.push("--access", "public");
   }
